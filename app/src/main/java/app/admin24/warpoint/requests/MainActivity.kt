@@ -1,14 +1,19 @@
 package app.admin24.warpoint.requests
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -16,6 +21,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ProgressBar
@@ -23,6 +29,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -35,7 +42,7 @@ class MainActivity : AppCompatActivity() {
     private data class BrowserTab(
         val webView: WebView,
         var title: String = "Заявки",
-        var url: String = "https://warpoint.admin24.app/tickets"
+        var url: String = "https://warpoint.admin24.app/tickets/tickets-list-page"
     )
 
     private lateinit var webContainer: FrameLayout
@@ -47,7 +54,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var refreshFab: FloatingActionButton
 
     private val allowedHost = "warpoint.admin24.app"
-    private val startUrl = "https://warpoint.admin24.app/tickets"
+    private val startUrl = "https://warpoint.admin24.app/tickets/tickets-list-page"
     private val fallbackUrl = "https://warpoint.admin24.app/"
 
     private val desktopUserAgent =
@@ -61,6 +68,29 @@ class MainActivity : AppCompatActivity() {
     private val tabs = mutableListOf<BrowserTab>()
     private var activeTabIndex = 0
     private var triedFallbackStart = false
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val cb = filePathCallback
+        filePathCallback = null
+        if (cb == null) return@registerForActivityResult
+        if (result.resultCode != Activity.RESULT_OK) {
+            cb.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+        val data = result.data
+        val clipData = data?.clipData
+        val results: Array<Uri>? = when {
+            clipData != null && clipData.itemCount > 0 -> {
+                Array(clipData.itemCount) { i -> clipData.getItemAt(i).uri }
+            }
+            data?.data != null -> arrayOf(data.data!!)
+            else -> null
+        }
+        cb.onReceiveValue(results)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -87,6 +117,11 @@ class MainActivity : AppCompatActivity() {
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.updatePadding(bottom = systemBars.bottom)
             insets
+        }
+
+        topBar.setOnLongClickListener {
+            showEditUrlDialog()
+            true
         }
 
         backButton.setOnClickListener {
@@ -128,6 +163,61 @@ class MainActivity : AppCompatActivity() {
         openNewTab(startUrl, switchToTab = true)
     }
 
+    private fun showEditUrlDialog() {
+        val currentUrl = tabs.getOrNull(activeTabIndex)?.url ?: startUrl
+        val input = EditText(this).apply {
+            setText(currentUrl)
+            setSelection(text.length)
+            inputType = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#9AA4B2"))
+            hint = startUrl
+        }
+
+        val container = FrameLayout(this).apply {
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Редактировать ссылку")
+            .setView(container)
+            .setPositiveButton("Открыть") { _, _ ->
+                val normalized = normalizeUrl(input.text.toString())
+                if (normalized != null && isAllowedUri(Uri.parse(normalized))) {
+                    errorView.visibility = View.GONE
+                    tabs.getOrNull(activeTabIndex)?.url = normalized
+                    urlSubtitle.text = formatSubtitle(normalized)
+                    getCurrentWebView()?.loadUrl(normalized)
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Разрешены только ссылки https://$allowedHost",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNeutralButton("Стартовая") { _, _ ->
+                errorView.visibility = View.GONE
+                tabs.getOrNull(activeTabIndex)?.url = startUrl
+                urlSubtitle.text = formatSubtitle(startUrl)
+                getCurrentWebView()?.loadUrl(startUrl)
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun normalizeUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return when {
+            trimmed.startsWith("https://") || trimmed.startsWith("http://") -> trimmed
+            trimmed.startsWith("/") -> "https://$allowedHost$trimmed"
+            else -> "https://$trimmed"
+        }
+    }
+
     private fun getCurrentWebView(): WebView? {
         if (tabs.isEmpty() || activeTabIndex !in tabs.indices) return null
         return tabs[activeTabIndex].webView
@@ -159,7 +249,8 @@ class MainActivity : AppCompatActivity() {
             displayZoomControls = false
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = false
-            mediaPlaybackRequiresUserGesture = true
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
 
         wv.setOnLongClickListener {
@@ -196,6 +287,35 @@ class MainActivity : AppCompatActivity() {
                 val tab = tabs.find { it.webView == view } ?: return
                 if (!title.isNullOrBlank()) {
                     tab.title = title
+                }
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                request?.grant(request.resources)
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    putExtra(
+                        Intent.EXTRA_MIME_TYPES,
+                        arrayOf("image/*", "video/*", "audio/*")
+                    )
+                }
+                return try {
+                    fileChooserLauncher.launch(Intent.createChooser(intent, "Выбрать медиа"))
+                    true
+                } catch (_: Exception) {
+                    this@MainActivity.filePathCallback = null
+                    false
                 }
             }
 
@@ -346,7 +466,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun formatSubtitle(url: String?): String {
-        if (url.isNullOrBlank()) return "warpoint.admin24.app/tickets"
+        if (url.isNullOrBlank()) return "warpoint.admin24.app/tickets/tickets-list-page"
         val uri = Uri.parse(url)
         val path = uri.path.orEmpty().ifEmpty { "/" }
         return "${uri.host ?: allowedHost}$path"
@@ -359,6 +479,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
         for (tab in tabs) {
             tab.webView.destroy()
         }

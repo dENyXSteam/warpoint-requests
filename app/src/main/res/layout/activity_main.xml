@@ -65,7 +65,7 @@
                         android:layout_height="wrap_content"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="warpoint.admin24.app/tickets"
+                        android:text="warpoint.admin24.app/tickets/tickets-list-page"
                         android:textColor="#9AA4B2"
                         android:textSize="11sp" />
                 </LinearLayout>
