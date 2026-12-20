@@ -54,6 +54,10 @@ class MainActivity : AppCompatActivity() {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+    private val viewportFixJs =
+        "(function(){var m=document.querySelector('meta[name=\"viewport\"]');" +
+            "if(m){m.setAttribute('content','width=1280,initial-scale=0.5,minimum-scale=0.25,maximum-scale=5.0,user-scalable=yes');}})();"
+
     private val tabs = mutableListOf<BrowserTab>()
     private var activeTabIndex = 0
     private var triedFallbackStart = false
@@ -250,8 +254,7 @@ class MainActivity : AppCompatActivity() {
                     urlSubtitle.text = formatSubtitle(url)
                     updateBackButtonState()
                 }
-                val js = "(function(){var m=document.querySelector('meta[name=\\"viewport\\"]');if(m){m.setAttribute('content','width=1280,initial-scale=0.5,minimum-scale=0.25,maximum-scale=5.0,user-scalable=yes');}})();"
-                view?.evaluateJavascript(js, null)
+                view?.evaluateJavascript(viewportFixJs, null)
             }
 
             override fun onReceivedError(
@@ -279,7 +282,6 @@ class MainActivity : AppCompatActivity() {
         val wv = createConfiguredWebView()
         val newTab = BrowserTab(webView = wv, title = "Вкладка ${tabs.size + 1}", url = url)
         tabs.add(newTab)
-        // Добавляем WebView перед errorView (индекс 0), чтобы errorView всегда был сверху
         webContainer.addView(wv, 0)
         wv.loadUrl(url)
         if (switchToTab) {
